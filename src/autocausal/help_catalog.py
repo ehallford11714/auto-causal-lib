@@ -32,6 +32,7 @@ MODULE_BLURBS: dict[str, str] = {
     "inference": "Unified causal estimators (OLS, IPTW, AIPW, IV, DiD, RDD, …).",
     "correlation": "Typed association / correlation (never identification).",
     "research": "Deep research with intensity routing and cross-match.",
+    "anchor": "Anchor deep research, pre-IV feature design, and partition studies.",
     "reporting": "Provenance-validated PDF/Markdown/HTML report engine.",
     "automl": "Leakage-safe AutoTabularML prediction portfolio.",
     "autoviz": "Analysis-aware visualization planning.",

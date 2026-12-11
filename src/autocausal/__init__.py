@@ -137,6 +137,21 @@ __all__ = [
     "library_help",
     "build_help_catalog",
     "HelpCatalog",
+    "AnchorSpec",
+    "AnchorResearchArtifact",
+    "DesignedFeatureSpec",
+    "FeatureDesignReport",
+    "PartitionMetrics",
+    "PartitionSchemeSummary",
+    "PartitionStudyReport",
+    "AnchorPreIVReport",
+    "AnchorPreIVPipeline",
+    "build_anchor_handoff",
+    "infer_anchor_spec",
+    "run_anchor_research",
+    "design_relevant_features",
+    "run_partition_study",
+    "run_anchor_pre_iv",
 ]
 
 
@@ -315,6 +330,26 @@ def __getattr__(name: str):
         from autocausal import help_catalog as _help
 
         return getattr(_help, name)
+    if name in (
+        "AnchorSpec",
+        "AnchorResearchArtifact",
+        "DesignedFeatureSpec",
+        "FeatureDesignReport",
+        "PartitionMetrics",
+        "PartitionSchemeSummary",
+        "PartitionStudyReport",
+        "AnchorPreIVReport",
+        "AnchorPreIVPipeline",
+        "build_anchor_handoff",
+        "infer_anchor_spec",
+        "run_anchor_research",
+        "design_relevant_features",
+        "run_partition_study",
+        "run_anchor_pre_iv",
+    ):
+        from autocausal import anchor as _anchor
+
+        return getattr(_anchor, name)
     raise AttributeError(f"module 'autocausal' has no attribute {name!r}")
 
 

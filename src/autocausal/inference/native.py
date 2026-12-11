@@ -40,9 +40,9 @@ def _effect_summary(
             "p_value": None,
         }
     try:
-        from scipy.stats import norm
+        from statistics import NormalDist
 
-        critical = float(norm.ppf(1.0 - alpha / 2.0))
+        critical = float(NormalDist().inv_cdf(1.0 - alpha / 2.0))
     except Exception:
         critical = 1.959963984540054
     statistic = estimate / standard_error if standard_error > 0 else float("inf")

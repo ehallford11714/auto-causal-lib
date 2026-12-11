@@ -249,6 +249,56 @@ class AgendaPlanner:
                 common_inclusion.append(
                     "Reports robustness, falsification, or sensitivity analysis"
                 )
+            elif kind == "anchor_feature_design":
+                anchor_terms = _terms(
+                    " ".join(
+                        str(a) for a in (handoff.candidate_roles.get("anchor") or [])[:3]
+                    )
+                )
+                anchor_clause = f" using anchors ({anchor_terms})" if anchor_terms else ""
+                question = (
+                    f"Which domain-relevant pre-treatment features, covariates, interactions, "
+                    f"and nonlinear proxies should be engineered for {source} and {target}"
+                    f"{anchor_clause} in {context or 'comparable contexts'} before IV estimation?"
+                )
+                variants = [
+                    f"{source} {target} confounders covariates feature engineering {anchor_terms}".strip(),
+                    f"{source} {target} pre-treatment proxies interactions nonlinear controls",
+                    f"{source} {target} anchor variables environmental shift covariates",
+                ]
+                rationale = (
+                    f"{detail} Pre-IV feature design uses literature for domain-relevant "
+                    "pre-treatment covariates without leaking post-treatment outcomes."
+                )
+                common_inclusion.append(
+                    "Identifies pre-treatment covariates, proxies, or domain transformations"
+                )
+            elif kind == "anchor_partition_study":
+                z = _terms(
+                    edge.get("instrument") or instrument or "the proposed instrument"
+                )
+                anchor_terms = _terms(
+                    " ".join(
+                        str(a) for a in (handoff.candidate_roles.get("anchor") or [])[:3]
+                    )
+                )
+                question = (
+                    f"Across which regimes, anchor partitions, or subgroups do first-stage "
+                    f"compliance ({z} -> {source}), monotonicity, and causal effects on "
+                    f"{target} remain invariant or heterogeneous?"
+                )
+                variants = [
+                    f"{z} {source} {target} subgroup heterogeneity complier monotonicity",
+                    f"{source} {target} partition invariance regime shift anchor regression {anchor_terms}".strip(),
+                    f"{z} {source} weak instrument heterogeneous first stage strata",
+                ]
+                rationale = (
+                    f"{detail} Partition studies evaluate first-stage strength, balance, "
+                    "monotonicity, and cross-regime stability prior to IV estimation."
+                )
+                common_inclusion.append(
+                    "Evaluates subgroup heterogeneity, compliers, or cross-environment stability"
+                )
             else:
                 question = (
                     f"What credible evidence and unresolved assumptions concern the relationship "

@@ -657,6 +657,61 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     research_deepen.add_argument("-o", "--out", type=str, default=None)
 
+    # anchor — Anchor Deep Research -> Feature Design -> Partition Studies -> IV
+    anchor = sub.add_parser(
+        "anchor",
+        help="Anchor deep research, pre-IV feature design, and partition studies",
+    )
+    anchor_sub = anchor.add_subparsers(dest="anchor_cmd")
+
+    def _add_anchor_role_args(sp: argparse.ArgumentParser) -> None:
+        _add_source_args(sp)
+        sp.add_argument("--treatment", type=str, default=None)
+        sp.add_argument("--outcome", type=str, default=None)
+        sp.add_argument("--instruments", type=str, default=None, help="Comma-separated observed instruments")
+        sp.add_argument("--anchors", type=str, default=None, help="Comma-separated anchor columns")
+        sp.add_argument("--confounders", type=str, default=None, help="Comma-separated confounders")
+        sp.add_argument("--mode", choices=["exploratory", "review", "production"], default="exploratory")
+        sp.add_argument("--format", choices=["markdown", "json"], default="markdown", dest="fmt")
+        sp.add_argument("-o", "--out", type=str, default=None)
+
+    anchor_res = anchor_sub.add_parser("research", help="Stage 1: Upstream Anchor Deep Research")
+    _add_anchor_role_args(anchor_res)
+    anchor_res.add_argument("--domain", type=str, default="general")
+    anchor_res.add_argument("--question", type=str, default="")
+    anchor_res.add_argument("--intensity", choices=["quick", "standard", "deep", "exhaustive"], default="standard")
+    anchor_res.add_argument("--sources-json", type=str, default=None)
+    anchor_res.add_argument("--approval", action="store_true")
+
+    anchor_feat = anchor_sub.add_parser("features", help="Stage 2: Relevant pre-IV feature design")
+    _add_anchor_role_args(anchor_feat)
+    anchor_feat.add_argument("--domain", type=str, default="general")
+    anchor_feat.add_argument("--question", type=str, default="")
+    anchor_feat.add_argument("--sources-json", type=str, default=None)
+    anchor_feat.add_argument("--max-features", type=int, default=8, dest="max_features")
+
+    anchor_part = anchor_sub.add_parser("partitions", help="Stage 3: Pre-IV partition studies")
+    _add_anchor_role_args(anchor_part)
+    anchor_part.add_argument("--partition-columns", type=str, default=None, dest="partition_columns")
+    anchor_part.add_argument("--min-partition-size", type=int, default=25, dest="min_partition_size")
+    anchor_part.add_argument("--min-first-stage-f", type=float, default=10.0, dest="min_first_stage_f")
+
+    anchor_pre = anchor_sub.add_parser(
+        "pre-iv",
+        help="Full workflow: Anchor Deep Research -> Feature Design -> Partition Studies -> IV",
+    )
+    _add_anchor_role_args(anchor_pre)
+    anchor_pre.add_argument("--domain", type=str, default="general")
+    anchor_pre.add_argument("--question", type=str, default="")
+    anchor_pre.add_argument("--intensity", choices=["quick", "standard", "deep", "exhaustive"], default="standard")
+    anchor_pre.add_argument("--sources-json", type=str, default=None)
+    anchor_pre.add_argument("--approval", action="store_true")
+    anchor_pre.add_argument("--max-features", type=int, default=8, dest="max_features")
+    anchor_pre.add_argument("--partition-columns", type=str, default=None, dest="partition_columns")
+    anchor_pre.add_argument("--min-partition-size", type=int, default=25, dest="min_partition_size")
+    anchor_pre.add_argument("--min-first-stage-f", type=float, default=10.0, dest="min_first_stage_f")
+    anchor_pre.add_argument("--no-iv", action="store_true", dest="no_iv")
+
     sub.add_parser("dialects", help="Print supported SQLAlchemy dialect matrix")
     sub.add_parser("slm-status", help="Show RuleBackend / HuggingFace SLM availability")
 
@@ -1628,6 +1683,125 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         parser.parse_args(["research", "--help"])
+        return 0
+
+    if args.command == "anchor":
+        from autocausal.research.models import ResearchPolicy, SourceRecord
+
+        def _csv_list(val: Optional[str]) -> Optional[list[str]]:
+            if not val:
+                return None
+            items = [x.strip() for x in val.split(",") if x.strip()]
+            return items or None
+
+        def _load_local_sources(path: Optional[str]) -> list[SourceRecord]:
+            if not path:
+                return []
+            raw = json.loads(Path(path).read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                raw = raw.get("sources") or []
+            return [
+                item if isinstance(item, SourceRecord) else SourceRecord.from_dict(item)
+                for item in raw
+            ]
+
+        if args.anchor_cmd not in ("research", "features", "partitions", "pre-iv"):
+            parser.parse_args(["anchor", "--help"])
+            return 0
+
+        ac = _load_ac(args)
+        inst = _csv_list(getattr(args, "instruments", None))
+        ancs = _csv_list(getattr(args, "anchors", None))
+        confs = _csv_list(getattr(args, "confounders", None))
+        records = _load_local_sources(getattr(args, "sources_json", None))
+        policy = ResearchPolicy(
+            allowed_providers=("local",),
+            approval_granted=bool(getattr(args, "approval", False)),
+            production_mode=(getattr(args, "mode", "exploratory") == "production"),
+        )
+
+        if args.anchor_cmd == "research":
+            art = ac.anchor_research(
+                treatment=args.treatment,
+                outcome=args.outcome,
+                instruments=inst,
+                anchors=ancs,
+                confounders=confs,
+                domain=args.domain,
+                question=args.question,
+                intensity=args.intensity,
+                policy=policy,
+                local_records=records,
+                use_slm=False,
+                approval_granted=bool(getattr(args, "approval", False)),
+            )
+            payload = json.dumps(art.to_dict(), indent=2, default=str)
+            _emit(payload, args.out)
+            return 0
+
+        if args.anchor_cmd == "features":
+            if records or args.question:
+                ac.anchor_research(
+                    treatment=args.treatment,
+                    outcome=args.outcome,
+                    instruments=inst,
+                    anchors=ancs,
+                    confounders=confs,
+                    domain=args.domain,
+                    question=args.question,
+                    policy=policy,
+                    local_records=records,
+                    use_slm=False,
+                )
+            frep = ac.design_anchor_features(
+                treatment=args.treatment,
+                outcome=args.outcome,
+                instruments=inst,
+                anchors=ancs,
+                confounders=confs,
+                max_engineered_features=args.max_features,
+                apply=True,
+            )
+            payload = json.dumps(frep.to_dict(), indent=2, default=str)
+            _emit(payload, args.out)
+            return 0
+
+        if args.anchor_cmd == "partitions":
+            prep = ac.partition_study(
+                treatment=args.treatment,
+                outcome=args.outcome,
+                instruments=inst,
+                anchors=ancs,
+                confounders=confs,
+                partition_columns=_csv_list(getattr(args, "partition_columns", None)),
+                min_partition_size=args.min_partition_size,
+                min_first_stage_f=args.min_first_stage_f,
+            )
+            payload = json.dumps(prep.to_dict(), indent=2, default=str)
+            _emit(payload, args.out)
+            return 0
+
+        report = ac.anchor_pre_iv(
+            treatment=args.treatment,
+            outcome=args.outcome,
+            instruments=inst,
+            anchors=ancs,
+            confounders=confs,
+            domain=args.domain,
+            question=args.question,
+            intensity=args.intensity,
+            policy=policy,
+            local_records=records,
+            use_slm=False,
+            approval_granted=bool(getattr(args, "approval", False)),
+            max_engineered_features=args.max_features,
+            partition_columns=_csv_list(getattr(args, "partition_columns", None)),
+            min_partition_size=args.min_partition_size,
+            min_first_stage_f=args.min_first_stage_f,
+            run_iv=not bool(getattr(args, "no_iv", False)),
+        )
+        payload = report.to_json() if args.fmt == "json" else report.to_markdown()
+        _emit(payload, args.out)
         return 0
 
     if args.command == "correlate":

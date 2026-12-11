@@ -1432,6 +1432,17 @@ def build_default_registry() -> ToolRegistry:
         pass
 
     try:
+        from autocausal.anchor.mcp import register_anchor_tools
+
+        register_anchor_tools(
+            registry,
+            tool_spec_cls=ToolSpec,
+            props_fn=_props,
+        )
+    except Exception:
+        pass
+
+    try:
         from autocausal.reporting.tools import register_reporting_mcp_tools
 
         register_reporting_mcp_tools(registry)

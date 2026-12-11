@@ -100,6 +100,12 @@ class AutoCausal:
         self.grail_report: Any = None
         # Optional IV role overrides (set_iv_roles / discover candidates=)
         self._iv_roles: dict[str, list[str]] = {}
+        # Pre-IV anchor deep research, feature design, and partition study artifacts
+        self.anchor_spec: Any = None
+        self.anchor_research_artifact: Any = None
+        self.feature_design_report: Any = None
+        self.partition_study_report: Any = None
+        self.anchor_pre_iv_report: Any = None
 
 
     @classmethod
@@ -1599,7 +1605,318 @@ class AutoCausal:
             ),
             "soft": True,
         }
+        if self.feature_design_report is not None:
+            spec["designed_features"] = list(
+                self.feature_design_report.materialized_columns
+            )
+        if self.partition_study_report is not None:
+            spec["pre_iv_readiness"] = self.partition_study_report.pre_iv_readiness
+            spec["recommended_partition_scheme"] = (
+                self.partition_study_report.recommended_scheme
+            )
+            spec["viable_partition_filters"] = list(
+                self.partition_study_report.viable_partition_filters
+            )
+            if not w and self.partition_study_report.recommended_iv_controls:
+                spec["w"] = list(self.partition_study_report.recommended_iv_controls)
+        if self.anchor_research_artifact is not None:
+            spec["anchor_research_sources"] = len(
+                self.anchor_research_artifact.report.sources
+            )
+            spec["exclusion_risk_signals"] = list(
+                self.anchor_research_artifact.exclusion_risk_signals
+            )
         return spec
+
+    def to_anchor_handoff(
+        self,
+        *,
+        treatment: Optional[str] = None,
+        outcome: Optional[str] = None,
+        instruments: Optional[Union[str, Sequence[str]]] = None,
+        anchors: Optional[Union[str, Sequence[str]]] = None,
+        confounders: Optional[Sequence[str]] = None,
+        domain: str = "general",
+        question: str = "",
+        context: Optional[dict[str, Any]] = None,
+        policy: Any = None,
+    ) -> Any:
+        """Build a privacy-safe pre-IV ResearchHandoff from schema + anchor roles."""
+        from autocausal.anchor.research_anchor import (
+            build_anchor_handoff,
+            infer_anchor_spec,
+        )
+
+        spec = infer_anchor_spec(
+            self._df,
+            treatment=treatment or (self._iv_roles.get("treatment") or [None])[0],
+            outcome=outcome or (self._iv_roles.get("outcome") or [None])[0],
+            instruments=instruments or self._iv_roles.get("instrument") or None,
+            anchors=anchors,
+            confounders=confounders or self._iv_roles.get("confounder") or None,
+            domain=domain,
+            question=question,
+            context=context,
+        )
+        self.anchor_spec = spec
+        return build_anchor_handoff(
+            self._df,
+            spec,
+            policy=policy,
+            mode=self.mode,
+            run_id=self.run_id,
+        )
+
+    def anchor_research(
+        self,
+        *,
+        treatment: Optional[str] = None,
+        outcome: Optional[str] = None,
+        instruments: Optional[Union[str, Sequence[str]]] = None,
+        anchors: Optional[Union[str, Sequence[str]]] = None,
+        confounders: Optional[Sequence[str]] = None,
+        domain: str = "general",
+        question: str = "",
+        context: Optional[dict[str, Any]] = None,
+        intensity: str = "standard",
+        policy: Any = None,
+        providers: Any = None,
+        local_records: Any = None,
+        prior_sources: Any = None,
+        use_slm: bool = False,
+        suite: Any = None,
+        budget_overrides: Optional[dict[str, Any]] = None,
+        approval_granted: Optional[bool] = None,
+    ) -> Any:
+        """Stage 1: Run upstream Anchor Deep Research before feature design and IV work."""
+        from autocausal.anchor.research_anchor import (
+            infer_anchor_spec,
+            run_anchor_research,
+        )
+
+        spec = infer_anchor_spec(
+            self._df,
+            treatment=treatment or (self._iv_roles.get("treatment") or [None])[0],
+            outcome=outcome or (self._iv_roles.get("outcome") or [None])[0],
+            instruments=instruments or self._iv_roles.get("instrument") or None,
+            anchors=anchors,
+            confounders=confounders or self._iv_roles.get("confounder") or None,
+            domain=domain,
+            question=question,
+            context=context,
+        )
+        self.anchor_spec = spec
+        artifact = run_anchor_research(
+            self._df,
+            spec,
+            intensity=intensity,
+            policy=policy,
+            providers=providers,
+            local_records=local_records,
+            prior_sources=prior_sources,
+            use_slm=use_slm,
+            suite=suite,
+            budget_overrides=budget_overrides,
+            approval_granted=approval_granted,
+            mode=self.mode,
+        )
+        self.anchor_research_artifact = artifact
+        return artifact
+
+    def design_anchor_features(
+        self,
+        *,
+        treatment: Optional[str] = None,
+        outcome: Optional[str] = None,
+        instruments: Optional[Union[str, Sequence[str]]] = None,
+        anchors: Optional[Union[str, Sequence[str]]] = None,
+        confounders: Optional[Sequence[str]] = None,
+        max_engineered_features: int = 8,
+        apply: bool = True,
+        **kwargs: Any,
+    ) -> Any:
+        """Stage 2: Design leakage-safe pre-IV features guided by anchor deep research."""
+        from autocausal.anchor.features import design_relevant_features
+        from autocausal.anchor.research_anchor import infer_anchor_spec
+
+        spec = self.anchor_spec
+        if (
+            spec is None
+            or any(
+                v is not None
+                for v in (treatment, outcome, instruments, anchors, confounders)
+            )
+        ):
+            spec = infer_anchor_spec(
+                self._df,
+                treatment=treatment or (self._iv_roles.get("treatment") or [None])[0],
+                outcome=outcome or (self._iv_roles.get("outcome") or [None])[0],
+                instruments=instruments or self._iv_roles.get("instrument") or None,
+                anchors=anchors,
+                confounders=confounders or self._iv_roles.get("confounder") or None,
+            )
+            self.anchor_spec = spec
+
+        designed_df, report = design_relevant_features(
+            self._df,
+            spec,
+            self.anchor_research_artifact,
+            max_engineered_features=max_engineered_features,
+            mode=self.mode,
+            random_state=self.random_state,
+            **kwargs,
+        )
+        self.feature_design_report = report
+        if apply:
+            self._df = designed_df
+            self.roles = infer_column_roles(self._df)
+            if report.selected_controls:
+                self._iv_roles.setdefault("confounder", [])
+                for col in report.selected_controls:
+                    if col not in self._iv_roles["confounder"]:
+                        self._iv_roles["confounder"].append(col)
+        return report
+
+    def partition_study(
+        self,
+        *,
+        treatment: Optional[str] = None,
+        outcome: Optional[str] = None,
+        instruments: Optional[Union[str, Sequence[str]]] = None,
+        anchors: Optional[Union[str, Sequence[str]]] = None,
+        confounders: Optional[Sequence[str]] = None,
+        partition_columns: Optional[Sequence[str]] = None,
+        min_partition_size: int = 25,
+        max_partitions: int = 6,
+        min_first_stage_f: float = 10.0,
+        max_balance_smd: float = 0.25,
+        include_tree_partitions: bool = True,
+    ) -> Any:
+        """Stage 3: Run pre-IV partition studies prior to AutoCausal IV work."""
+        from autocausal.anchor.partitions import run_partition_study
+        from autocausal.anchor.research_anchor import infer_anchor_spec
+
+        spec = self.anchor_spec
+        if (
+            spec is None
+            or any(
+                v is not None
+                for v in (treatment, outcome, instruments, anchors, confounders)
+            )
+        ):
+            spec = infer_anchor_spec(
+                self._df,
+                treatment=treatment or (self._iv_roles.get("treatment") or [None])[0],
+                outcome=outcome or (self._iv_roles.get("outcome") or [None])[0],
+                instruments=instruments or self._iv_roles.get("instrument") or None,
+                anchors=anchors,
+                confounders=confounders or self._iv_roles.get("confounder") or None,
+            )
+            self.anchor_spec = spec
+
+        report = run_partition_study(
+            self._df,
+            spec,
+            feature_report=self.feature_design_report,
+            anchor_artifact=self.anchor_research_artifact,
+            partition_columns=partition_columns,
+            min_partition_size=min_partition_size,
+            max_partitions=max_partitions,
+            min_first_stage_f=min_first_stage_f,
+            max_balance_smd=max_balance_smd,
+            include_tree_partitions=include_tree_partitions,
+            mode=self.mode,
+            random_state=self.random_state,
+        )
+        self.partition_study_report = report
+        return report
+
+    def anchor_pre_iv(
+        self,
+        *,
+        treatment: Optional[str] = None,
+        outcome: Optional[str] = None,
+        instruments: Optional[Union[str, Sequence[str]]] = None,
+        anchors: Optional[Union[str, Sequence[str]]] = None,
+        confounders: Optional[Sequence[str]] = None,
+        domain: str = "general",
+        question: str = "",
+        context: Optional[dict[str, Any]] = None,
+        intensity: str = "standard",
+        policy: Any = None,
+        providers: Any = None,
+        local_records: Any = None,
+        prior_sources: Any = None,
+        use_slm: bool = False,
+        suite: Any = None,
+        budget_overrides: Optional[dict[str, Any]] = None,
+        approval_granted: Optional[bool] = None,
+        max_engineered_features: int = 8,
+        partition_columns: Optional[Sequence[str]] = None,
+        min_partition_size: int = 25,
+        max_partitions: int = 6,
+        min_first_stage_f: float = 10.0,
+        max_balance_smd: float = 0.25,
+        include_tree_partitions: bool = True,
+        apply_features: bool = True,
+        run_iv: bool = True,
+        run_discovery: bool = True,
+        run_partition_iv: bool = True,
+    ) -> Any:
+        """Run Anchor Deep Research -> Relevant Feature Design -> Partition Studies -> AutoCausal IV."""
+        from autocausal.anchor.pipeline import AnchorPreIVPipeline
+
+        pipeline = AnchorPreIVPipeline(
+            mode=self.mode,
+            policy=policy,
+            production_policy=self.policy,
+            providers=providers,
+            local_records=local_records,
+            prior_sources=prior_sources,
+            use_slm=use_slm,
+            suite=suite,
+            random_state=self.random_state,
+        )
+        report = pipeline.run(
+            self._df,
+            treatment=treatment or (self._iv_roles.get("treatment") or [None])[0],
+            outcome=outcome or (self._iv_roles.get("outcome") or [None])[0],
+            instruments=instruments or self._iv_roles.get("instrument") or None,
+            anchors=anchors,
+            confounders=confounders or self._iv_roles.get("confounder") or None,
+            domain=domain,
+            question=question,
+            context=context,
+            intensity=intensity,
+            budget_overrides=budget_overrides,
+            approval_granted=approval_granted,
+            max_engineered_features=max_engineered_features,
+            partition_columns=partition_columns,
+            min_partition_size=min_partition_size,
+            max_partitions=max_partitions,
+            min_first_stage_f=min_first_stage_f,
+            max_balance_smd=max_balance_smd,
+            include_tree_partitions=include_tree_partitions,
+            run_iv=run_iv,
+            run_discovery=run_discovery,
+            run_partition_iv=run_partition_iv,
+        )
+        self.anchor_spec = report.spec
+        self.anchor_research_artifact = report.anchor_research
+        self.feature_design_report = report.feature_design
+        self.partition_study_report = report.partition_study
+        self.anchor_pre_iv_report = report
+        if apply_features and pipeline.designed_frame is not None:
+            self._df = pipeline.designed_frame.copy()
+            self.roles = infer_column_roles(self._df)
+        if report.spec.treatment or report.spec.outcome or report.partition_study.instruments:
+            self.set_iv_roles(
+                treatment=report.spec.treatment,
+                outcome=report.spec.outcome,
+                instrument=report.partition_study.instruments or None,
+                confounder=report.partition_study.recommended_iv_controls or None,
+            )
+        return report
 
     def set_panel(
         self,
